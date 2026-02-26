@@ -1,0 +1,159 @@
+import requests
+import pandas as pd
+from datetime import datetime
+import os
+import ctypes
+import subprocess
+
+# ===============================
+# 1. API KEY
+# ===============================
+API_KEY = "hltly6luvw4d8lfez961d6cs819qht39y01eywac"
+
+# ===============================
+# 2. RUN INFO
+# ===============================
+run_time = datetime.now()
+run_timestamp = run_time.strftime("%Y-%m-%d %I:%M:%S %p")
+run_id = run_time.strftime("%Y%m%d_%H%M%S")
+
+print(f"\nRun started: {run_timestamp}")
+print(f"Run ID: {run_id}")
+
+# ===============================
+# 3. LOCATIONS
+# ===============================
+locations = [
+    {"name": "Fairbanks, AK", "lat": 64.8378, "lon": -147.7164},
+    {"name": "Anchorage, AK", "lat": 61.2181, "lon": -149.9003},
+    {"name": "Galena, AK", "lat": 64.7369, "lon": -156.9367},
+    {"name": "Toksook Bay, AK", "lat": 60.5356, "lon": -165.0889},
+    {"name": "Harrisonville, MO", "lat": 38.6531, "lon": -94.3485},
+    {"name": "King Salmon, AK", "lat": 58.6785, "lon": -156.6535},
+    {"name": "Des Moines, IA", "lat": 41.5868, "lon": -93.6250},
+    {"name": "Castle Rock, CO", "lat": 39.3722, "lon": -104.8561},
+    {"name": "Orange, TX", "lat": 30.1091, "lon": -93.7597},
+    {"name": "Conroe, TX", "lat": 30.3119, "lon": -95.4561},
+    {"name": "Odessa, TX", "lat": 31.8457, "lon": -102.3676},
+    {"name": "Paris, TX", "lat": 33.6609, "lon": -95.5555},
+    {"name": "Greeley, CO", "lat": 40.4233, "lon": -104.7091},
+    {"name": "Black Eagle, MT", "lat": 47.6022, "lon": -111.3060},
+    {"name": "Midland, TX", "lat": 32.0007, "lon": -102.0779},
+    {"name": "Killdeer, ND", "lat": 47.4678, "lon": -102.6926},
+    {"name": "Tucson, AZ", "lat": 32.2226, "lon": -110.9747},
+    {"name": "Missoula, MT", "lat": 46.8721, "lon": -113.9940},
+]
+
+rows = []
+
+# ===============================
+# 4. FETCH WEATHER DATA
+# ===============================
+for loc in locations:
+    print(f"\nFetching {loc['name']}...")
+
+    url = (
+        "https://api.meteosource.com/v1/point"
+        f"?lat={loc['lat']}&lon={loc['lon']}"
+        f"&sections=daily"
+        f"&units=us"
+        f"&key={API_KEY}"
+    )
+
+    try:
+        response = requests.get(url, timeout=20)
+        print("Status:", response.status_code)
+
+        if response.status_code != 200:
+            print("API Error:", response.text)
+            continue
+
+        data = response.json()
+
+        # Debug safety check
+        if "daily" not in data or "data" not in data["daily"]:
+            print("Unexpected structure:", data)
+            continue
+
+        for day in data["daily"]["data"][:7]:
+
+            temp_max = day.get("temperature_max")
+            temp_min = day.get("temperature_min")
+            precip = day.get("precipitation_total")
+            wind = day.get("wind_speed_max")
+            summary = day.get("weather_description")
+
+            # ===============================
+            # RISK SCORING (SAFE CHECKS)
+            # ===============================
+            score = 0
+
+            if precip is not None and precip > 0.5:
+                score += 1
+
+            if wind is not None and wind > 30:
+                score += 1
+
+            if temp_max is not None and temp_max > 95:
+                score += 1
+
+            if temp_min is not None and temp_min < 20:
+                score += 1
+
+            if summary and "snow" in summary.lower():
+                score += 1
+
+            if score == 0:
+                risk = "LOW"
+            elif score <= 2:
+                risk = "MODERATE"
+            else:
+                risk = "HIGH"
+
+            rows.append({
+                "Run ID": run_id,
+                "Location": loc["name"],
+                "Date": day.get("day"),
+                "High (°F)": temp_max,
+                "Low (°F)": temp_min,
+                "Rain (in)": precip,
+                "Wind (mph)": wind,
+                "Condition": summary,
+                "Risk Level": risk
+            })
+
+    except Exception as e:
+        print("Network Error:", e)
+
+# ===============================
+# 5. CREATE DATAFRAME
+# ===============================
+df = pd.DataFrame(rows)
+
+if not df.empty:
+    df = df.sort_values(by=["Location", "Date"])
+else:
+    print("\n⚠️ No data collected.")
+
+# ===============================
+# 6. SAVE TO DESKTOP/REPORTS
+# ===============================
+buf = ctypes.create_unicode_buffer(260)
+ctypes.windll.shell32.SHGetFolderPathW(None, 0, None, 0, buf)
+desktop_path = buf.value
+
+reports_folder = os.path.join(desktop_path, "Reports")
+os.makedirs(reports_folder, exist_ok=True)
+
+filename = f"Weather_Report_{run_id}.csv"
+full_path = os.path.join(reports_folder, filename)
+
+df.to_csv(full_path, index=False)
+
+print("\n✅ Report Generated Successfully")
+print("Saved to:", full_path)
+
+subprocess.Popen(f'explorer "{reports_folder}"')
+
+input("\nPress Enter to exit...")
+
